@@ -7,9 +7,10 @@ Sister project of [stylelint-plugin-design-system-guard](https://github.com/ondr
 
 - `src/with-hint.js` wraps any existing ESLint rule so its options accept a `hint` that is appended to every message.
 - `src/rules/core.js` wraps the four core rules the presets use: `max-lines`, `max-lines-per-function`, `max-params`, `no-magic-numbers`.
-- `src/rules/no-self-named-constant.js` and `src/rules/no-body-comments.js` are the two rules of our own.
-- `src/configs.js` builds the `recommended`, `react` and `angular` presets.
-- `src/hooks/` holds the agent hooks, run through `bin/agent-guard.mjs protect|lint`. Cursor loads them from `.claude/settings.json` with its own tool names; `patch.js` turns a Codex `apply_patch` into the Write and MultiEdit calls it stands for, so both are judged like Claude Code edits.
+- `src/rules/no-self-named-constant.js`, `src/rules/no-body-comments.js` and `src/rules/no-double-assertion.js` are the rules of our own.
+- `src/rules/typescript.js` wraps four typescript-eslint rules and loads typescript-eslint only when a TypeScript file is linted, so it stays an optional peer dependency.
+- `src/configs.js` builds the `recommended`, `typescript`, `react` and `angular` presets.
+- `src/hooks/` holds the agent hooks (`tsconfig.js` judges whether a tsconfig edit loosens type checking), run through `bin/agent-guard.mjs protect|lint`. Cursor loads them from `.claude/settings.json` with its own tool names; `patch.js` turns a Codex `apply_patch` into the Write and MultiEdit calls it stands for, so both are judged like Claude Code edits.
 - `src/init/` is `agent-guard init`: installs what is missing, writes an ESLint config where there is none, merges the hooks into `.claude/settings.json` and `.codex/hooks.json`, and copies `code-shape.md`. It never overwrites a file.
 - `types/index.d.ts` is the hand-written type declaration for the package. `test/types/usage.ts` uses it the way a typed `eslint.config.ts` would.
 - `test/` uses vitest and ESLint's `RuleTester`. `test/fixtures/project` is a tiny project the hook tests lint.

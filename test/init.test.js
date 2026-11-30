@@ -38,15 +38,15 @@ describe('init', () => {
     const dir = project({ type: 'module', devDependencies: { typescript: '^5.0.0' } });
     const run = spawnSync('node', [bin, 'init', ...SKIP_INSTALL], { cwd: dir, encoding: 'utf8' });
     expect(run.status).toBe(0);
-    expect(run.stdout).toMatch(/created eslint\.config\.js with the recommended preset/);
+    expect(run.stdout).toMatch(/created eslint\.config\.js with the typescript preset/);
     mkdirSync(path.join(dir, 'node_modules'));
     for (const [name, target] of [['eslint-plugin-agent-guard', repo], ['eslint', path.join(repo, 'node_modules/eslint')], ['typescript-eslint', path.join(repo, 'node_modules/typescript-eslint')]]) {
       symlinkSync(target, path.join(dir, 'node_modules', name), 'junction');
     }
-    writeFileSync(path.join(dir, 'a.ts'), 'export function f(a: number, b: number, c: number): number { return a + b + c; }\n');
+    writeFileSync(path.join(dir, 'a.ts'), 'export function f(a: number, b: number, c: any): number { return a + b + c; }\n');
     writeFileSync(path.join(dir, 'b.js'), 'export const wait = (run) => setTimeout(run, 10000);\n');
     const results = await new ESLint({ cwd: dir }).lintFiles(['a.ts', 'b.js']);
-    expect(results.map(({ messages }) => messages.map(({ ruleId }) => ruleId))).toEqual([['agent-guard/max-params'], ['agent-guard/no-magic-numbers']]);
+    expect(results.map(({ messages }) => messages.map(({ ruleId }) => ruleId))).toEqual([['agent-guard/max-params', 'agent-guard/no-explicit-any'], ['agent-guard/no-magic-numbers']]);
   });
 
   it('writes eslint.config.mjs for a CommonJS package and picks the preset from the dependencies', () => {

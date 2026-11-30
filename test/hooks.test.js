@@ -64,6 +64,44 @@ describe('protect on a package.json as it is on disk', () => {
   ])('allows an unrelated edit in a file with %s', (_, { text, input }) => expect(judge(text, input)).toBeUndefined());
 });
 
+describe('protect on a tsconfig', () => {
+  const tsconfig = '{\n  // strict mode for the app\n  "extends": "./tsconfig.base.json",\n  "compilerOptions": {\n    "strict": true,\n    "outDir": "dist",\n  },\n}\n';
+  const judge = (input, { name = 'tsconfig.json', tool = 'Edit', text = tsconfig } = {}) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'agent-guard-'));
+    if (text !== null) writeFileSync(path.join(dir, name), text);
+    try {
+      return protectReason({ cwd: dir, tool_name: tool, tool_input: { file_path: name, ...input } });
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  };
+
+  it.each([
+    ['turns strict off', { old_string: '"strict": true', new_string: '"strict": false' }],
+    ['removes strict', { old_string: '"strict": true,', new_string: '' }],
+    ['adds noImplicitAny: false', { old_string: '"outDir"', new_string: '"noImplicitAny": false, "outDir"' }],
+    ['turns skipLibCheck on', { old_string: '"outDir"', new_string: '"skipLibCheck": true, "outDir"' }],
+    ['changes extends', { old_string: './tsconfig.base.json', new_string: './tsconfig.loose.json' }],
+    ['matches nothing but mentions strict', { old_string: '"strict":true', new_string: '"strict":false' }],
+  ])('blocks an edit that %s', (_, input) => expect(judge(input)).toMatch(/Loosening type checking in tsconfig\.json/));
+
+  it('judges every tsconfig variant, and an Angular strict template check', () => {
+    const angular = '{ "angularCompilerOptions": { "strictTemplates": true } }';
+    expect(judge({ old_string: 'true', new_string: 'false' }, { name: 'tsconfig.app.json', text: angular })).toMatch(/Loosening/);
+  });
+
+  it('allows edits that leave type checking alone, and a tsconfig that does not exist yet', () => {
+    expect(judge({ old_string: '"dist"', new_string: '"build", "paths": { "@app/*": ["src/*"] }' })).toBeUndefined();
+    expect(judge({ old_string: 'false', new_string: 'true' }, { text: '{ "compilerOptions": { "strict": false } }' })).toBeUndefined();
+    expect(judge({ content: '{ "compilerOptions": { "skipLibCheck": true } }' }, { name: 'tsconfig.node.json', tool: 'Write', text: null })).toBeUndefined();
+  });
+
+  it('sends the agent to the Edit tool for a tsconfig written from the shell', () => {
+    expect(protectReason(bash("sed -i 's/true/false/' tsconfig.app.json"))).toMatch(/Use the Edit tool/);
+    expect(protectReason(bash('npx tsc -p tsconfig.json > out.txt'))).toBeUndefined();
+  });
+});
+
 describe('the CLI', () => {
   it.each(['protct', 'constructor'])('exits with the blocking code on the unknown hook %s', (name) => {
     const run = spawnSync('node', [bin, name], { input: '{}', encoding: 'utf8' });

@@ -11,7 +11,7 @@ Instructions in `CLAUDE.md` are suggestions. An agent can drop them halfway thro
 Alex Brohshtut made this case in [ESLint as AI Guardrails](https://medium.com/@albro/eslint-as-ai-guardrails-the-rules-that-make-ai-code-readable-8899c71d3446) with five hard limits: no comments, two parameters, 50 lines per function, 250 lines per file, no magic numbers. The limits in this package are his. It ships them as one preset and adds three things:
 
 - **Messages that say where the fix goes.** "Maximum allowed is 2" says what is wrong. "Pass one typed object and destructure it" is what the agent acts on.
-- **Closing the obvious escapes.** Disable comments have no effect, `const TEN_THOUSAND = 10000` is rejected, and the hooks stop the agent from editing the lint setup.
+- **Closing the obvious escapes.** Disable comments have no effect, `const TEN_THOUSAND = 10000` is rejected, `any`, `@ts-ignore` and `as unknown as` are rejected in TypeScript, and the hooks stop the agent from editing the lint setup or loosening `tsconfig.json`.
 - **A feedback loop.** Every edited file is linted at once, and after three failures on the same file the agent is told to stop and ask.
 
 [eslint-plugin-human-first](https://github.com/olistic/eslint-plugin-human-first) ships the article's rules as written and bans JSDoc with every other comment. This package keeps JSDoc, because why the code exists is the one thing the code cannot say, and adds the hooks, because an agent can edit an ESLint config as easily as any other file.
@@ -64,11 +64,12 @@ Presets:
 | Preset | |
 |---|---|
 | `recommended` | The rules below, disable comments switched off, size and number rules relaxed in test files |
-| `react` | `recommended`, plus JSX parsing for `.js` and `.jsx` files |
-| `angular` | `recommended`, plus a ban on importing `environments/environment` outside `main.ts` and `app.config.ts` |
+| `typescript` | `recommended`, plus the [TypeScript escapes](#typescript-escapes) in `.ts`, `.tsx`, `.mts` and `.cts` files |
+| `react` | `typescript`, plus JSX parsing for `.js` and `.jsx` files |
+| `angular` | `typescript`, plus a ban on importing `environments/environment` outside `main.ts` and `app.config.ts` |
 
 Full configs for [React](examples/react/eslint.config.js) and [Angular](examples/angular/eslint.config.js) are in `examples/`.
-For TypeScript, use the `typescript-eslint` parser. The core rules here understand TypeScript syntax, and `no-magic-numbers` ignores enums, numeric literal types, type indexes and readonly class fields.
+For TypeScript, install `typescript-eslint` and use its parser. The core rules here understand TypeScript syntax, and `no-magic-numbers` ignores enums, numeric literal types, type indexes and readonly class fields. `typescript-eslint` is an optional peer dependency: the TypeScript rules load it only when they lint a TypeScript file, so a JavaScript project on the `react` preset does not need it.
 
 ## The five limits
 
@@ -138,6 +139,45 @@ const PAGE_SIZE_TEN = 10;          // ✓ says what it is for, even if clumsily
 |---|---|---|
 | `hint` | | Text appended to every message |
 
+### TypeScript escapes
+
+When a type does not fit, the fastest fix for an agent is to switch the check off: `any`, `@ts-ignore`, a `!` or an `as`. Each one passes the compiler and moves the bug to runtime. The `typescript`, `react` and `angular` presets reject them in TypeScript files.
+
+```ts
+// @ts-ignore                                         // ✗
+const order: any = await response.json();              // ✗
+const total = order.items[0]!.price;                   // ✗
+const draft = { id: 1 } as Order;                      // ✗
+const loaded = data as unknown as Order;               // ✗
+const parsed: unknown = await response.json();         // ✓ then narrow it with a type guard
+const sizes = [1, 2] as const;                         // ✓
+const button = event.target as HTMLButtonElement;      // ✓ one assertion is still checked against the value's type
+```
+
+```
+Unexpected any. Specify a different type. Use unknown and narrow it with a type guard, or write the type the value really has.
+```
+
+| Rule | Preset setting | Hint added to the message |
+|---|---|---|
+| `agent-guard/no-explicit-any` | | Use unknown and narrow it with a type guard, or write the type the value really has. |
+| `agent-guard/ban-ts-comment` | `@ts-ignore` and `@ts-nocheck` banned, `@ts-expect-error` only with a description | Fix the type error instead. If it comes from a dependency's types, use @ts-expect-error with a description that says why. |
+| `agent-guard/no-non-null-assertion` | | Handle the missing value: narrow it with an if, use ?. or ??, or throw an error that says what was expected. |
+| `agent-guard/consistent-type-assertions` | `as` style, no assertions on object literals | Annotate the variable or use satisfies, so TypeScript checks every property. |
+| `agent-guard/no-double-assertion` | | |
+
+The first four are typescript-eslint's rules with the `hint` option; every other option works as in the [typescript-eslint docs](https://typescript-eslint.io/rules/). The presets switch off their `@typescript-eslint/` twins, so a project that also uses `tseslint.configs.recommended` sees each problem once. In test files, `!` and assertions are allowed, because mocks need them; `any` and `@ts-ignore` are not.
+
+`no-double-assertion` is this package's own. A single `as` is checked against the value's type; through `unknown` or `any` TypeScript accepts any target, so the chain is the escape:
+
+```
+Double assertion: the value is forced into a type TypeScript says it does not have. Check it at runtime with a type guard or a schema, or fix the type where it is declared.
+```
+
+| Option | Default | |
+|---|---|---|
+| `hint` | | Text appended to every message |
+
 ### Disable comments
 
 The presets set `linterOptions.noInlineConfig`, so `/* eslint-disable */` and `// eslint-disable-next-line` do nothing. If a rule is wrong for a file, change the config, which is a person's decision.
@@ -152,11 +192,11 @@ Generated files often start with `/* eslint-disable */`, and ESLint warns that i
 import tseslint from 'typescript-eslint';
 import { withHint } from 'eslint-plugin-agent-guard';
 
-const local = { rules: { 'no-explicit-any': withHint(tseslint.plugin.rules['no-explicit-any']) } };
+const local = { rules: { 'no-unused-vars': withHint(tseslint.plugin.rules['no-unused-vars']) } };
 
 export default [
   { plugins: { local } },
-  { rules: { 'local/no-explicit-any': ['error', { hint: 'Use unknown and narrow it with a type guard.' }] } },
+  { rules: { 'local/no-unused-vars': ['error', { hint: 'Delete it. If a signature needs the parameter, start its name with _.' }] } },
 ];
 ```
 
@@ -183,7 +223,7 @@ The package ships a small CLI for two hooks, `protect` and `lint`. They run in C
 
 The paths assume the package is installed in the project root. For an app in a subfolder, point them at its `node_modules`, for example `$CLAUDE_PROJECT_DIR/mobile/node_modules/eslint-plugin-agent-guard/bin/agent-guard.mjs`.
 
-**`protect`** blocks edits to the lint setup: `eslint.config.*`, `.eslintrc*`, `.eslintignore`, `eslint-suppressions.json`, the same files for Stylelint, `.oxlintrc.json` and `oxlint.config.*`, `.agent-guard.json`, `.claude/settings*.json`, `.husky/`, and the agent hook files `.cursor/hooks.json`, `.codex/hooks.json` and `.codex/config.toml`. It also blocks changes to lint scripts (any script whose name or command mentions lint) and inline lint configs in `package.json`, while other `package.json` edits such as adding a dependency go through, Bash and PowerShell commands that write to those files (with `/` or `\` in the path) or remove `.husky`, `.claude`, `.cursor`, `.codex` or this package, and skipping git hooks with `--no-verify`, `git commit -n`, a changed `core.hooksPath` or `HUSKY=0`. Those flags are read the way the shell reads them, so a commit message or PR body that mentions `--no-verify` goes through. `npm pkg set` on a lint script is blocked, and so is any other shell command that writes to `package.json`, because its result cannot be judged: that message sends the agent to the Edit tool. `git checkout -- package.json` and `npm install` still work. A shell command is judged pipeline by pipeline and redirects, `tee` and `cp` by their target, so `rm a.ts; cat eslint.config.js` and `cp eslint.config.js /tmp/old.js` pass. When a variable, `xargs`, an alias, a function, a started shell or a changed directory could carry the path from one pipeline to a write in another, any write in a command that names one of those files is blocked. The message tells the agent it may stop and explain why a rule makes the task impossible. A person then decides.
+**`protect`** blocks edits to the lint setup: `eslint.config.*`, `.eslintrc*`, `.eslintignore`, `eslint-suppressions.json`, the same files for Stylelint, `.oxlintrc.json` and `oxlint.config.*`, `.agent-guard.json`, `.claude/settings*.json`, `.husky/`, and the agent hook files `.cursor/hooks.json`, `.codex/hooks.json` and `.codex/config.toml`. It also blocks changes to lint scripts (any script whose name or command mentions lint) and inline lint configs in `package.json`, while other `package.json` edits such as adding a dependency go through, edits that loosen type checking in `tsconfig.json`, `tsconfig.*.json` or `jsconfig.json` (a strict check such as `strict`, `noImplicitAny` or Angular's `strictTemplates` turned off, a skip such as `skipLibCheck` turned on, or a changed `extends`), while other tsconfig edits such as new `paths` go through and a tsconfig that does not exist yet can be created freely, Bash and PowerShell commands that write to those files (with `/` or `\` in the path) or remove `.husky`, `.claude`, `.cursor`, `.codex` or this package, and skipping git hooks with `--no-verify`, `git commit -n`, a changed `core.hooksPath` or `HUSKY=0`. Those flags are read the way the shell reads them, so a commit message or PR body that mentions `--no-verify` goes through. `npm pkg set` on a lint script is blocked, and so is any other shell command that writes to `package.json` or a tsconfig, because its result cannot be judged: that message sends the agent to the Edit tool. `git checkout -- package.json` and `npm install` still work. A shell command is judged pipeline by pipeline and redirects, `tee` and `cp` by their target, so `rm a.ts; cat eslint.config.js` and `cp eslint.config.js /tmp/old.js` pass. When a variable, `xargs`, an alias, a function, a started shell or a changed directory could carry the path from one pipeline to a write in another, any write in a command that names one of those files is blocked. The message tells the agent it may stop and explain why a rule makes the task impossible. A person then decides.
 
 **`lint`** runs after every edit. JavaScript and TypeScript files go through the project's ESLint, stylesheets through its Stylelint when installed. Both are loaded from the project root, or, when the root has none, from the nearest folder above the edited file that has a `package.json`, so an app in `mobile/` is linted with its own ESLint and config. Errors go straight back to the agent. Failures are counted per file, so passing on one file does not reset another. After three failures in a row the agent is told to stop and report. If no ESLint is found at all, or a linter cannot run, for example Stylelint without a config, Claude Code shows you a notice once per session instead of the hook quietly doing nothing.
 
