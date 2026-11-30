@@ -10,10 +10,11 @@ export const wrappedCoreRule = maxParams && withHint(maxParams);
 
 export default defineConfig(
   { files: ['**/*.{js,jsx,ts,tsx}'], extends: [agentGuard.configs.recommended] },
+  { files: ['**/*.ts'], extends: [agentGuard.configs.typescript] },
   { files: ['**/*.tsx'], extends: [agentGuard.configs.react] },
   { plugins: { local } },
   { rules: { 'agent-guard/max-params': ['error', { max: 3, hint: 'Pass one object.' }] } },
 );
 
-// @ts-expect-error the presets are recommended, react and angular
+// @ts-expect-error the presets are recommended, typescript, react and angular
 export const unknownPreset = agentGuard.configs.strict;

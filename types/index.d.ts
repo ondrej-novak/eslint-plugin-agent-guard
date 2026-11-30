@@ -3,6 +3,7 @@ import type { ESLint, Linter, Rule } from 'eslint';
 /** Flat config presets. Each is an array: pass it to `extends`, or spread it into your config. */
 export type AgentGuardConfigs = {
   recommended: Linter.Config[];
+  typescript: Linter.Config[];
   react: Linter.Config[];
   angular: Linter.Config[];
 };

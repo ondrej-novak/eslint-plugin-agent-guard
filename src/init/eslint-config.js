@@ -9,7 +9,8 @@ const ALL_FILES = '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
 
 function presetFor(has) {
   if (has('@angular/core')) return 'angular';
-  return has('react') ? 'react' : 'recommended';
+  if (has('react')) return 'react';
+  return has('typescript') ? 'typescript' : 'recommended';
 }
 
 /** What the generated config depends on: the preset, whether TypeScript needs its parser, and the module format. */

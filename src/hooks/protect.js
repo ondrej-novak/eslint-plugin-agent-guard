@@ -5,13 +5,15 @@ import { patchToolCalls } from './patch.js';
 import { isProtected, loadSettings, parseJson, projectRoot, readText, toProjectPath } from './settings.js';
 import { DIALECTS, isTextCommand, parseShell } from './shell.js';
 import { commandWrites, writesProtectedFile } from './shell-writes.js';
+import { isTsconfig, mentionsCheck, weakensTsconfig } from './tsconfig.js';
 
 /** `Delete` and `Shell` are Cursor's names; it renames Claude Code's Edit to Write and Bash to Shell. */
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Delete']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'Shell']);
 const LINT_KEY = /lint/i;
 
-const PACKAGE_JSON = /(?<![\w.-])package\.json(?![\w.-])/i;
+/** Files whose edits are judged by their content, which a shell command's result cannot be. */
+const JUDGED_FILE = /(?<![\w.-])(?:package|[jt]sconfig(?:\.[\w-]+)*)\.json(?![\w.-])/i;
 
 /** Global options can stand before `pkg`, as in `npm --prefix mobile pkg set`, the usual form for an app in a subfolder. */
 const NPM_PKG_LINT_CHANGE = /\b(?:npm|pnpm|yarn)(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+pkg\s+(?:set|delete)\s.*lint/is;
@@ -51,18 +53,42 @@ function applyEdit(text, { old_string: oldText = '', new_string: newText = '', r
   return result + text.slice(copied);
 }
 
-const mentionsLint = ({ old_string: oldText = '', new_string: newText = '', content = '' }) => LINT_KEY.test(`${oldText}${newText}${content}`);
+const editText = ({ old_string: oldText = '', new_string: newText = '', content = '' }) => `${oldText}${newText}${content}`;
 
-/** Compares the lint setup before and after the tool call. Where that comparison can't be made, the word lint decides. */
-function touchesLintInPackageJson(tool, filePath) {
+const PACKAGE_JSON_GUARD = {
+  mentions: (text) => LINT_KEY.test(text),
+  changed(before, after) {
+    const [was, now] = [lintParts(before), lintParts(after)];
+    return was === undefined && now === undefined ? undefined : was !== now;
+  },
+};
+
+const TSCONFIG_GUARD = { mentions: mentionsCheck, changed: weakensTsconfig };
+
+/** Compares the file before and after the tool call. Where that comparison can't be made, the edit's words decide. */
+function changesGuardedPart(tool, { before, guard }) {
   const input = tool.tool_input ?? {};
-  const before = foldLineEndings(readText(filePath) ?? '{}');
   const edits = input.edits ?? [input];
+  const mentions = (edit) => guard.mentions(editText(edit));
   const isUnmatched = ({ old_string: oldText = '' }) => !foldQuotes(before).includes(foldForMatch(oldText));
-  if (edits.some((edit) => isUnmatched(edit) && mentionsLint(edit))) return true;
+  if (edits.some((edit) => isUnmatched(edit) && mentions(edit))) return true;
   const after = tool.tool_name === 'Write' ? (input.content ?? '') : edits.reduce(applyEdit, before);
-  const [was, now] = [lintParts(before), lintParts(after)];
-  return was === undefined && now === undefined ? edits.some(mentionsLint) : was !== now;
+  return guard.changed(before, after) ?? edits.some(mentions);
+}
+
+/** A tsconfig that does not exist yet has no checks to loosen. */
+function guardedFileReason(tool, { absolute, projectPath }) {
+  const isPackageJson = path.basename(projectPath).toLowerCase() === 'package.json';
+  if (!isPackageJson && !isTsconfig(projectPath)) return undefined;
+  const text = readText(absolute);
+  const before = foldLineEndings(text ?? '{}');
+  if (isPackageJson && changesGuardedPart(tool, { before, guard: PACKAGE_JSON_GUARD })) {
+    return `Changing lint scripts or lint configuration in ${projectPath} is not allowed.`;
+  }
+  if (text !== undefined && !isPackageJson && changesGuardedPart(tool, { before, guard: TSCONFIG_GUARD })) {
+    return `Loosening type checking in ${projectPath} is not allowed: turning off strict checks, turning on skips such as skipLibCheck, or changing extends. Fix the type errors instead.`;
+  }
+  return undefined;
 }
 
 function checkFileTool(tool, { cwd, root, settings }) {
@@ -72,15 +98,12 @@ function checkFileTool(tool, { cwd, root, settings }) {
   const absolute = path.resolve(cwd, filePath);
   const projectPath = toProjectPath(absolute, root);
   if (isProtected(projectPath, settings)) return `Editing ${projectPath} is not allowed: it configures the lint guardrails.`;
-  if (path.basename(projectPath).toLowerCase() === 'package.json' && touchesLintInPackageJson(tool, absolute)) {
-    return `Changing lint scripts or lint configuration in ${projectPath} is not allowed.`;
-  }
-  return undefined;
+  return guardedFileReason(tool, { absolute, projectPath });
 }
 
-function writesPackageJson({ commands, targets }) {
-  const namesPackageJson = (word) => PACKAGE_JSON.test(word);
-  return targets.some(namesPackageJson) || (commands.flat().some(namesPackageJson) && commands.some(commandWrites));
+function writesJudgedFile({ commands, targets }) {
+  const namesJudgedFile = (word) => JUDGED_FILE.test(word);
+  return targets.some(namesJudgedFile) || (commands.flat().some(namesJudgedFile) && commands.some(commandWrites));
 }
 
 /** Cursor's Shell and Codex's Bash run the user's shell, which on Windows can be PowerShell, so both readings must pass. */
@@ -96,8 +119,8 @@ function commandReason(command, dialect) {
   if (commands.some(skipsChecks)) return 'Skipping hooks or lint configuration on the command line is not allowed.';
   if (writesProtectedFile(command, dialect)) return 'This command would change a lint guardrail file, which is not allowed.';
   if (commands.some((words) => !isTextCommand(words) && NPM_PKG_LINT_CHANGE.test(words.join(' ')))) return 'Changing lint scripts or lint configuration in package.json is not allowed.';
-  if (pipelines.some(writesPackageJson)) {
-    return 'Changing package.json from the shell is not allowed, because the result cannot be checked for lint changes. Use the Edit tool: edits that leave the lint setup alone go through.';
+  if (pipelines.some(writesJudgedFile)) {
+    return 'Changing package.json or a tsconfig from the shell is not allowed, because the result cannot be checked for lint or type-checking changes. Use the Edit tool: edits that leave those alone go through.';
   }
   return undefined;
 }

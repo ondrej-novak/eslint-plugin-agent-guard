@@ -22,6 +22,10 @@ Any number other than -1, 0, 1 and 2 goes into a constant named after what it me
 
 Do not narrate code (`agent-guard/no-body-comments`). If a line needs explaining, rename or extract until it does not. Put the reason a function exists in JSDoc above it.
 
+## No type escapes in TypeScript
+
+No `any`, `@ts-ignore`, `!` or `as unknown as` (`agent-guard/no-explicit-any`, `agent-guard/ban-ts-comment`, `agent-guard/no-non-null-assertion`, `agent-guard/no-double-assertion`). Take unknown data as `unknown` and narrow it with a type guard or a schema, handle the missing case instead of asserting it away, and annotate object literals or use `satisfies` instead of `as`. Do not loosen `tsconfig.json`; fix the type error.
+
 ## When lint fails
 
 The message says what to change. Fix the code. Disable comments have no effect here, and the lint configuration and these hooks cannot be edited. If a rule makes the task impossible, stop and tell me which rule and why. I decide whether the rule changes.
